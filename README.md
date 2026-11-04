@@ -37,5 +37,3 @@ dsh plugin --profile web add dsh-client-ui-route-badge
 ## License
 
 MIT
-
-DPH-CLAIM-d177f9be3f0cb3a6af0c81fbe65fa3cc
