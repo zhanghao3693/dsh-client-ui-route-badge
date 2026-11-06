@@ -1,0 +1,73 @@
+# 用 npm Trusted Publishing（OIDC）从 GitHub Actions 直接发版 —— 无需 token、无需 OTP。
+# 参照 dsh-dpharness/.github/workflows/publish.yml（2026-10-23 起线上跑通）。
+#
+# 前置（npmjs.com 网页，只做一次，需账号登录 + 2FA）：
+#   Packages → dsh-client-ui-route-badge → Settings → Trusted publishing → GitHub Actions
+#     Organization or user : zhanghao3693
+#     Repository           : dsh-client-ui-route-badge
+#     Workflow filename    : publish.yml
+#     Allowed actions      : 勾上 "Allow npm publish"（新配置默认只给 stage publish）
+#
+# 触发：推 tag（v0.1.2 这种）或手动 workflow_dispatch。
+# 版本来源：package.json 的 version，不另行传参（避免 tag 与包版本漂移）。
+name: publish
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch: {}
+
+permissions:
+  id-token: write # OIDC 必需
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest # 仅云端 runner 支持 trusted publishing
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24" # 文档要求 >= 22.14
+          registry-url: "https://registry.npmjs.org"
+          package-manager-cache: false # 发布构建禁用缓存
+
+      # 文档要求 npm CLI >= 11.5.1 才能走 OIDC
+      - name: Ensure npm >= 11.5.1
+        run: |
+          npm install -g npm@latest
+          npm -v
+          node -e "const v=require('child_process').execSync('npm -v').toString().trim().split('.').map(Number); if (v[0]<11 || (v[0]===11 && v[1]<5)) { console.error('npm too old: '+v.join('.')); process.exit(1); }"
+
+      # tag 触发时校验版本一致；手动触发（分支）时跳过
+      - name: Verify version matches tag
+        run: |
+          PKG=$(node -p "require('./package.json').version")
+          echo "package.json version = $PKG"
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME#v}"
+            echo "tag = $TAG"
+            if [[ "$PKG" != "$TAG" ]]; then
+              echo "::error::package.json=$PKG 与 tag=$TAG 不一致，拒绝发布"
+              exit 1
+            fi
+          fi
+
+      # 打包自检：files 白名单漏文件是 0.6.3 的真实事故；本次再钉死 icon 与双语字典
+      - name: Pack check
+        run: |
+          npm pack --dry-run
+          npm pack --dry-run --json | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const f=JSON.parse(s)[0].files.map(x=>x.path);const need=['icon.svg','locale/en.json','locale/zh.json'];const miss=need.filter(x=>!f.includes(x));if(miss.length){console.error('missing '+miss.join(','));process.exit(1)}console.log('pack files ok: '+f.length+' files')})"
+
+      # 不需要 NODE_AUTH_TOKEN：npm CLI 自动探测 OIDC 并换取短期凭证
+      # 公开仓库 + 公开包 ⇒ provenance 自动生成，无需 --provenance
+      - name: Publish
+        run: npm publish
+
+      - name: Show result
+        run: |
+          echo "published version:"
+          npm view dsh-client-ui-route-badge version
+          npm view dsh-client-ui-route-badge dist-tags.latest
