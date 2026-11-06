@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Route Badge (dsh-client-ui-route-badge)",
+    "description": "Shows which backend model actually served each request when auto routing is in use."
+  }
+}
