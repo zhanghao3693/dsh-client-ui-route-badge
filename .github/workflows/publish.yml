@@ -56,10 +56,23 @@ jobs:
           fi
 
       # 打包自检：files 白名单漏文件是 0.6.3 的真实事故；本次再钉死 icon 与双语字典
+      #
+      # 🔴 2026-12-27 修：原实现 `npm pack --dry-run --json | node -e "...JSON.parse(s)[0].files"`
+      #    在 npm 11 + Node 24 下拿到 undefined 直接 TypeError 退出（CI 16s 红）。
+      #    `--json` 的 stdout 会混入 notice 行，解析结果不可靠。
+      #    改用「真实 tarball + tar 列表」检查：不依赖 npm 的输出结构，且同时验证
+      #    「真打出来的包」而不只是 dry-run 的报告。
       - name: Pack check
         run: |
           npm pack --dry-run
-          npm pack --dry-run --json | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const f=JSON.parse(s)[0].files.map(x=>x.path);const need=['icon.svg','locale/en.json','locale/zh.json'];const miss=need.filter(x=>!f.includes(x));if(miss.length){console.error('missing '+miss.join(','));process.exit(1)}console.log('pack files ok: '+f.length+' files')})"
+          TARBALL="$(npm pack --silent | tail -1)"
+          echo "tarball: $TARBALL"
+          tar -tzf "$TARBALL" | tee /tmp/pack-files.txt
+          for f in package/icon.svg package/locale/en.json package/locale/zh.json; do
+            grep -qx "$f" /tmp/pack-files.txt || { echo "::error::打包缺 $f"; exit 1; }
+          done
+          rm -f "$TARBALL"
+          echo "pack files ok"
 
       # 不需要 NODE_AUTH_TOKEN：npm CLI 自动探测 OIDC 并换取短期凭证
       # 公开仓库 + 公开包 ⇒ provenance 自动生成，无需 --provenance
